@@ -132,7 +132,17 @@ function runScheduler(batchData, curricula) {
 // ── MAIN ──
 async function fetchBatch(batch) {
   const url = RELAY + "?batch=" + batch;
-  const resp = await fetch(url, {redirect: "follow"});
+  // Cap each request at 90 s. Without a cap a slow relay held runs for 9-12 min
+  // on 2026-12-10/11 before failing; one quick retry rides out a short blip.
+  let resp;
+  for (let attempt = 1; ; attempt++) {
+    try { resp = await fetch(url, {redirect: "follow", signal: AbortSignal.timeout(90_000)}); break; }
+    catch (e) {
+      if (attempt >= 2) throw e;
+      console.warn("  " + batch + " attempt " + attempt + " failed (" + e.message + "), retrying in 20 s");
+      await new Promise(r => setTimeout(r, 20_000));
+    }
+  }
   if (!resp.ok) throw new Error("HTTP " + resp.status);
   const text = await resp.text();
   if (text.startsWith("{")) throw new Error(JSON.parse(text).error || "Script error");
